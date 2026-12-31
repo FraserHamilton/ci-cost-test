@@ -17,3 +17,20 @@ runners:
     preemptible: true
     labels:
       - cirun-gcp-spot
+  # Newer AMD chip, cheaper than e2 on spot. This machine type needs gVNIC.
+  - name: gcp-c3d-spot
+    cloud: gcp
+    instance_type: c3d-standard-4
+    machine_image: ubuntu-2604-lts-amd64
+    region: us-central1-b
+    preemptible: true
+    labels:
+      - cirun-gcp-c3d-spot
+    extra_config:
+      networkInterfaces:
+        - nicType: GVNIC
+          network: "global/networks/default"
+          accessConfigs:
+            - type: ONE_TO_ONE_NAT
+              name: "External NAT"
+              networkTier: PREMIUM

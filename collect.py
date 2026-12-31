@@ -11,7 +11,12 @@ import sys
 from datetime import datetime
 
 # Cirun's published us-central1 figures, 2026-12-28: VM + 120 GB disk + public IP.
-GCP_PER_MIN = {"B-gcp-standard": 0.002427, "C-gcp-spot": 0.001492}
+GCP_PER_MIN = {
+    "B-gcp-standard": 0.002427,
+    "C-gcp-spot": 0.001492,
+    # Our own sum: Google spot price $0.045664/h + balanced disk $0.0164/h + IP $0.0025/h.
+    "D-gcp-c3d-spot": 0.001076,
+}
 # GitHub's 2-core Linux rate for private repos. Public repos pay nothing.
 GITHUB_PER_MIN = 0.006
 
@@ -63,7 +68,7 @@ def main():
         sys.exit(__doc__)
     repo, out = sys.argv[1], (sys.argv[2:] or ["results.csv"])[0]
     rows = []
-    for run in gh(f"repos/{repo}/actions/workflows/bench.yml/runs?per_page=100", "workflow_runs"):
+    for run in gh(f"repos/{repo}/actions/runs?per_page=100", "workflow_runs"):
         for job in gh(f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=all&per_page=100", "jobs"):
             if job["status"] == "completed":
                 rows.append(row(run["id"], job))
