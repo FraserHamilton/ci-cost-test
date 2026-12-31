@@ -34,3 +34,20 @@ runners:
             - type: ONE_TO_ONE_NAT
               name: "External NAT"
               networkTier: PREMIUM
+  # Same chip with 8 GB of memory instead of 16.
+  - name: gcp-c3d-highcpu-spot
+    cloud: gcp
+    instance_type: c3d-highcpu-4
+    machine_image: ubuntu-2604-lts-amd64
+    region: us-central1-b
+    preemptible: true
+    labels:
+      - cirun-gcp-c3d-highcpu-spot
+    extra_config:
+      networkInterfaces:
+        - nicType: GVNIC
+          network: "global/networks/default"
+          accessConfigs:
+            - type: ONE_TO_ONE_NAT
+              name: "External NAT"
+              networkTier: PREMIUM

@@ -16,6 +16,8 @@ GCP_PER_MIN = {
     "C-gcp-spot": 0.001492,
     # Our own sum: Google spot price $0.045664/h + balanced disk $0.0164/h + IP $0.0025/h.
     "D-gcp-c3d-spot": 0.001076,
+    # Same sum with the 8 GB machine at $0.037672/h.
+    "E-gcp-c3d-highcpu-spot": 0.000943,
 }
 # GitHub's 2-core Linux rate for private repos. Public repos pay nothing.
 GITHUB_PER_MIN = 0.006
