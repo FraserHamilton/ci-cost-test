@@ -1,0 +1,64 @@
+name: bench
+# Manual only. One run = one round of A, B and C.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: ${{ matrix.variant }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: A-github
+            runner: ubuntu-latest
+          - variant: B-gcp-standard
+            runner: cirun-gcp-standard--${{ github.run_id }}-${{ github.run_attempt }}
+          - variant: C-gcp-spot
+            runner: cirun-gcp-spot--${{ github.run_id }}-${{ github.run_attempt }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - name: Machine info
+        run: |
+          nproc
+          free -h
+          lscpu | grep 'Model name'
+          . /etc/os-release && echo "$PRETTY_NAME"
+
+      # GitHub's image already has these; a stock Ubuntu image does not.
+      - name: Install missing tools
+        run: |
+          SUDO=""; [ "$(id -u)" = 0 ] || SUDO=sudo
+          if ! { command -v make && command -v gcc && docker buildx version; }; then
+            $SUDO apt-get -o DPkg::Lock::Timeout=300 update
+            $SUDO apt-get -o DPkg::Lock::Timeout=300 install -y build-essential git docker.io docker-buildx
+            # Throwaway VM: let the runner user reach Docker without a re-login.
+            $SUDO chmod 666 /var/run/docker.sock
+          fi
+          docker version
+
+      # distribution v3.1.5 (Apache-2.0), pinned so every round tests the same code
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: distribution/distribution
+          ref: f38ddef084a9ce6fe1060d51cd45ad3d3cbceb61
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.26.12
+          cache: false
+
+      - name: Test
+        run: make test-coverage
+
+      - name: Docker build
+        run: docker buildx bake --no-cache image-local

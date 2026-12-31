@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Write one CSV row per bench job. Usage: collect.py OWNER/REPO [out.csv]
+
+Needs a signed-in gh. Costs are estimates in USD; check them against the bills.
+"""
+import csv
+import json
+import math
+import subprocess
+import sys
+from datetime import datetime
+
+# Cirun's published us-central1 figures, 2026-12-28: VM + 120 GB disk + public IP.
+GCP_PER_MIN = {"B-gcp-standard": 0.002427, "C-gcp-spot": 0.001492}
+# GitHub's 2-core Linux rate for private repos. Public repos pay nothing.
+GITHUB_PER_MIN = 0.006
+
+FIELDS = ["run_id", "attempt", "job_id", "variant", "result", "created_at",
+          "queue_s", "run_s", "install_s", "test_s", "docker_build_s",
+          "cost_usd", "private_repo_cost_usd", "url"]
+
+
+def gh(path, key):
+    out = subprocess.run(
+        ["gh", "api", "--paginate", path, "--jq", f".{key}[] | @json"],
+        check=True, capture_output=True, text=True).stdout
+    return [json.loads(line) for line in out.splitlines()]
+
+
+def seconds(start, end):
+    if not start or not end:
+        return None
+    a, b = (datetime.fromisoformat(t.replace("Z", "+00:00")) for t in (start, end))
+    return max(0, int((b - a).total_seconds()))
+
+
+def costs(variant, queue_s, run_s):
+    """Return (cost in this public repo, cost if the repo were private)."""
+    if variant in GCP_PER_MIN:
+        # The VM is billed while booting, so queue time is included. This slightly
+        # overcounts Cirun's reaction time and misses the VM's shutdown time.
+        cost = max(60, queue_s + run_s) / 60 * GCP_PER_MIN[variant]
+        return round(cost, 5), round(cost, 5)
+    # GitHub rounds each job up to a whole minute.
+    return 0, round(math.ceil(run_s / 60) * GITHUB_PER_MIN, 5)
+
+
+def row(run_id, job):
+    steps = {s["name"]: seconds(s.get("started_at"), s.get("completed_at"))
+             for s in job.get("steps") or []}
+    ran = bool(job.get("runner_name"))  # false if no machine ever picked it up
+    queue_s = seconds(job["created_at"], job["started_at"]) if ran else None
+    run_s = seconds(job["started_at"], job["completed_at"]) if ran else None
+    cost, private = costs(job["name"], queue_s, run_s) if ran else (None, None)
+    return dict(zip(FIELDS, [
+        run_id, job["run_attempt"], job["id"], job["name"], job["conclusion"],
+        job["created_at"], queue_s, run_s, steps.get("Install missing tools"),
+        steps.get("Test"), steps.get("Docker build"), cost, private, job["html_url"]]))
+
+
+def main():
+    if len(sys.argv) not in (2, 3):
+        sys.exit(__doc__)
+    repo, out = sys.argv[1], (sys.argv[2:] or ["results.csv"])[0]
+    rows = []
+    for run in gh(f"repos/{repo}/actions/workflows/bench.yml/runs?per_page=100", "workflow_runs"):
+        for job in gh(f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=all&per_page=100", "jobs"):
+            if job["status"] == "completed":
+                rows.append(row(run["id"], job))
+    rows.sort(key=lambda r: (r["created_at"], r["variant"]))
+    with open(out, "w", newline="") as f:
+        writer = csv.DictWriter(f, FIELDS)
+        writer.writeheader()
+        writer.writerows(rows)
+    print(f"{len(rows)} jobs written to {out}")
+
+
+if __name__ == "__main__":
+    main()

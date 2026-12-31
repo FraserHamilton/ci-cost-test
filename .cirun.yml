@@ -1,0 +1,19 @@
+# Same machine twice; only the price model differs.
+# Ubuntu 26.04 matches ubuntu-latest today. e2-standard-4 = 4 vCPU / 16 GB. "region" takes a zone on Google Cloud.
+runners:
+  - name: gcp-standard
+    cloud: gcp
+    instance_type: e2-standard-4
+    machine_image: ubuntu-2604-lts-amd64
+    region: us-central1-b
+    preemptible: false
+    labels:
+      - cirun-gcp-standard
+  - name: gcp-spot
+    cloud: gcp
+    instance_type: e2-standard-4
+    machine_image: ubuntu-2604-lts-amd64
+    region: us-central1-b
+    preemptible: true
+    labels:
+      - cirun-gcp-spot
