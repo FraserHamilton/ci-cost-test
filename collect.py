@@ -24,7 +24,7 @@ GITHUB_PER_MIN = 0.006
 
 FIELDS = ["run_id", "attempt", "job_id", "variant", "result", "created_at",
           "queue_s", "run_s", "install_s", "test_s", "docker_build_s",
-          "cost_usd", "private_repo_cost_usd", "url"]
+          "cost_usd", "private_repo_cost_usd", "url", "workflow"]
 
 
 def gh(path, key):
@@ -52,7 +52,7 @@ def costs(variant, queue_s, run_s):
     return 0, round(math.ceil(run_s / 60) * GITHUB_PER_MIN, 5)
 
 
-def row(run_id, job):
+def row(run, job):
     steps = {s["name"]: seconds(s.get("started_at"), s.get("completed_at"))
              for s in job.get("steps") or []}
     ran = bool(job.get("runner_name"))  # false if no machine ever picked it up
@@ -60,9 +60,9 @@ def row(run_id, job):
     run_s = seconds(job["started_at"], job["completed_at"]) if ran else None
     cost, private = costs(job["name"], queue_s, run_s) if ran else (None, None)
     return dict(zip(FIELDS, [
-        run_id, job["run_attempt"], job["id"], job["name"], job["conclusion"],
+        run["id"], job["run_attempt"], job["id"], job["name"], job["conclusion"],
         job["created_at"], queue_s, run_s, steps.get("Install missing tools"),
-        steps.get("Test"), steps.get("Docker build"), cost, private, job["html_url"]]))
+        steps.get("Test"), steps.get("Docker build"), cost, private, job["html_url"], run["name"]]))
 
 
 def main():
@@ -73,7 +73,7 @@ def main():
     for run in gh(f"repos/{repo}/actions/runs?per_page=100", "workflow_runs"):
         for job in gh(f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=all&per_page=100", "jobs"):
             if job["status"] == "completed":
-                rows.append(row(run["id"], job))
+                rows.append(row(run, job))
     rows.sort(key=lambda r: (r["created_at"], r["variant"]))
     with open(out, "w", newline="") as f:
         writer = csv.DictWriter(f, FIELDS)

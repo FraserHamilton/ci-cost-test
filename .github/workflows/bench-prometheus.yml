@@ -1,0 +1,61 @@
+name: bench-prometheus
+# Manual only. Same job on private GitHub and on Google spot.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Prometheus's own CI container (1.27-base), pinned.
+  BUILDER: quay.io/prometheus/golang-builder@sha256:87e740d62128486ed6dd094ee03a7f6e3b18b89779027d076e1f0cdbaf5e34ad
+
+jobs:
+  bench:
+    name: E-gcp-c3d-highcpu-spot
+    runs-on: cirun-gcp-c3d-highcpu-spot--${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 75
+    steps:
+      - name: Machine info
+        run: |
+          nproc
+          free -h
+          lscpu | grep 'Model name'
+          . /etc/os-release && echo "$PRETTY_NAME"
+
+      # GitHub's image already has these; a stock Ubuntu image does not.
+      - name: Install missing tools
+        run: |
+          SUDO=""; [ "$(id -u)" = 0 ] || SUDO=sudo
+          if ! { command -v make && command -v gcc && docker buildx version; }; then
+            $SUDO apt-get -o DPkg::Lock::Timeout=300 update
+            $SUDO apt-get -o DPkg::Lock::Timeout=300 install -y build-essential git docker.io docker-buildx
+            # Throwaway VM: let the runner user reach Docker without a re-login.
+            $SUDO chmod 666 /var/run/docker.sock
+          fi
+          docker version
+
+      # prometheus v3.17.0 (Apache-2.0), pinned
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: prometheus/prometheus
+          ref: 09044a3c117f4690a75518ae0ef591a9c7181939
+          persist-credentials: false
+
+      # All Go tests with the race detector, as in upstream CI. Like upstream,
+      # Go is told to stay under 80% of the machine's memory.
+      - name: Test
+        run: |
+          LIMIT=$(awk '$1 == "MemTotal:" {printf "%.0fKiB", $2 * 0.8}' /proc/meminfo)
+          docker run --rm --entrypoint bash -e GOMEMLIMIT="$LIMIT" \
+            -v "$PWD:/app" -w /app -v gomod:/go/pkg/mod -v gobuild:/root/.cache/go-build \
+            "$BUILDER" -c 'git config --global --add safe.directory /app && make common-test'
+
+      # Builds the two programs, then the image. The web UI is left out.
+      - name: Docker build
+        run: |
+          docker run --rm --entrypoint bash -e CGO_ENABLED=0 \
+            -v "$PWD:/app" -w /app -v gomod:/go/pkg/mod -v gobuild:/root/.cache/go-build \
+            "$BUILDER" -c 'go build -buildvcs=false -tags netgo -o .build/linux-amd64/ ./cmd/prometheus ./cmd/promtool'
+          docker build --no-cache --build-arg ARCH=amd64 --build-arg OS=linux -t prometheus:bench .
