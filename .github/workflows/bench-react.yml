@@ -45,6 +45,14 @@ jobs:
           ref: 61aa00df822d0eb76d0362eb8b6fdd3527693efe
           persist-credentials: false
 
+      # One React test counts characters in an error that includes file paths, so
+      # the folder name can fail it. Use the same short folder on both sides.
+      - name: Move to a short path
+        run: |
+          sudo mkdir /bench && sudo chown "$(id -u):$(id -g)" /bench
+          cp -a . /bench/react
+          df -h /bench /tmp
+
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -60,6 +68,7 @@ jobs:
 
       # Same installs as upstream CI, without its package cache.
       - name: Install dependencies
+        working-directory: /bench/react
         run: |
           npm install -g yarn@1.22.22
           yarn install --frozen-lockfile
@@ -68,7 +77,8 @@ jobs:
       # Upstream splits this into 5 shards and repeats it in 18 configurations.
       # Here: one configuration, every test, one machine.
       - name: Test
-        run: yarn test -r=stable --env=development --ci
+        working-directory: /bench/react
+        run: time yarn test -r=stable --env=development --ci
 
       # Every bundle in the stable channel. Upstream splits this across 25 jobs,
       # then does the same again for the experimental channel (left out here).
@@ -76,7 +86,8 @@ jobs:
         env:
           CI: github
           RELEASE_CHANNEL: stable
-        run: yarn build -r=stable
+        working-directory: /bench/react
+        run: time yarn build -r=stable
 
       - name: Memory used
         if: always()
