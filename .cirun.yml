@@ -51,6 +51,26 @@ runners:
             - type: ONE_TO_ONE_NAT
               name: "External NAT"
               networkTier: PREMIUM
+  # Newer AMD chip, 4 CPUs, 15 GB. This machine type only takes Hyperdisk.
+  - name: gcp-c4d-spot
+    cloud: gcp
+    instance_type: c4d-standard-4
+    machine_image: ubuntu-2604-lts-amd64
+    region: us-central1-b
+    preemptible: true
+    labels:
+      - cirun-gcp-c4d-spot
+    extra_config:
+      baseDisk:
+        diskSizeGb: 120
+        diskType: "zones/us-central1-b/diskTypes/hyperdisk-balanced"
+      networkInterfaces:
+        - nicType: GVNIC
+          network: "global/networks/default"
+          accessConfigs:
+            - type: ONE_TO_ONE_NAT
+              name: "External NAT"
+              networkTier: PREMIUM
   # AWS comparison: 4 CPUs, 16 GB, the machine RunsOn uses for its 4-CPU price.
   # Same Ubuntu 26.04 from Canonical; disk matches RunsOn's (30 GB, 400 MB/s).
   - name: aws-m8a-spot

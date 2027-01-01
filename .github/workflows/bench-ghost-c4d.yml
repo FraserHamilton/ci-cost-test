@@ -1,0 +1,107 @@
+name: bench-ghost-c4d
+# Manual only. Same job as bench-ghost, on a newer Google machine.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Ghost's Nx Cloud cache would hand back finished results. Do the work instead.
+  NX_NO_CLOUD: "true"
+
+jobs:
+  bench:
+    name: G-gcp-c4d-spot
+    runs-on: cirun-gcp-c4d-spot--${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 100
+    steps:
+      - name: Machine info
+        run: |
+          nproc
+          free -h
+          lscpu | grep 'Model name'
+          . /etc/os-release && echo "$PRETTY_NAME"
+          df -h /
+          # Record the lowest free memory seen, for the last step.
+          nohup bash -c 'low=999999999; while sleep 2; do
+            now=$(awk "/^MemAvailable:/ {print \$2}" /proc/meminfo)
+            [ "$now" -lt "$low" ] && low=$now && echo "$low" > "$RUNNER_TEMP/low-mem"
+          done' >/dev/null 2>&1 &
+
+      # GitHub's image already has these; a stock Ubuntu image does not.
+      - name: Install missing tools
+        run: |
+          SUDO=""; [ "$(id -u)" = 0 ] || SUDO=sudo
+          if ! { command -v make && command -v gcc && docker buildx version; }; then
+            $SUDO apt-get -o DPkg::Lock::Timeout=300 update
+            $SUDO apt-get -o DPkg::Lock::Timeout=300 install -y build-essential git docker.io docker-buildx
+            # Throwaway VM: let the runner user reach Docker without a re-login.
+            $SUDO chmod 666 /var/run/docker.sock
+          fi
+          docker version
+
+      # Ghost v6.85.2 (MIT), pinned. Its two themes are submodules.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: TryGhost/Ghost
+          ref: a6b7b8b17ea79d55fe0e2e41cd1de03e8e75b93a
+          submodules: true
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.1
+          package-manager-cache: false
+
+      # Same flags as upstream CI, without its package cache.
+      - name: Install dependencies
+        env:
+          pnpm_config_enable_global_virtual_store: "false"
+        run: pnpm install --frozen-lockfile --no-runtime
+
+      # Every package's unit tests, plus the builds they need. Up to 3 attempts, as
+      # in Ghost's own CI; a retry only reruns the packages that failed.
+      - name: Test
+        env:
+          pnpm_config_enable_global_virtual_store: "false"
+          TZ: America/New_York
+          FORCE_COLOR: 0
+          NX_SKIP_LOG_GROUPING: "true"
+          logging__level: fatal
+        run: |
+          # Ghost's 5 s limit per test trips on a 2-CPU machine.
+          sed -i 's/testTimeout: 5000,/testTimeout: 30000,/' ghost/vitest.config.ts
+          grep -q 'testTimeout: 30000,' ghost/vitest.config.ts
+          for attempt in 1 2 3; do
+            echo "Attempt $attempt started $(date -u +%T)"
+            if timeout 40m pnpm nx run-many -t test:unit; then
+              echo "Attempt $attempt passed $(date -u +%T)"
+              exit 0
+            fi
+          done
+          exit 1
+
+      # The full production image: server and admin.
+      - name: Docker build
+        env:
+          BUILDKIT_PROGRESS: plain
+        run: |
+          # Only one stage takes NX_NO_CLOUD as an argument; set it for all of them.
+          sed -i 's/^ENV pnpm_config_store_dir=.*/&\nENV NX_NO_CLOUD=true/' Dockerfile.production
+          grep -q '^ENV NX_NO_CLOUD=true$' Dockerfile.production
+          docker buildx build --no-cache -f Dockerfile.production --target full \
+            --build-arg NODE_VERSION=26.15.1 --build-arg NX_NO_CLOUD=true \
+            --load -t ghost:bench .
+
+      - name: Memory used
+        if: always()
+        run: |
+          echo "Lowest free memory: $(( $(cat "$RUNNER_TEMP/low-mem") / 1024 )) MiB"
+          sudo dmesg | grep -iE 'out of memory|oom-kill' || echo "No out-of-memory kills"
+          df -h /

@@ -18,6 +18,8 @@ CLOUD_PER_MIN = {
     "D-gcp-c3d-spot": 0.001076,
     # Same sum with the 8 GB machine at $0.037672/h.
     "E-gcp-c3d-highcpu-spot": 0.000943,
+    # Google spot $0.08664/h + 120 GB Hyperdisk Balanced $0.01315/h + IP $0.0025/h.
+    "G-gcp-c4d-spot": 0.001705,
     # AWS us-east-1, 2027-01-01: spot $0.105/h + 30 GB gp3 at 400 MB/s $0.0184/h + IP $0.005/h.
     "F-aws-m8a-spot": 0.00214,
 }
