@@ -8,8 +8,8 @@ permissions:
 
 jobs:
   bench:
-    name: debug-gcp
-    runs-on: cirun-gcp-c3d-spot--${{ github.run_id }}-${{ github.run_attempt }}
+    name: debug-aws
+    runs-on: cirun-aws-m8a-spot--${{ github.run_id }}-${{ github.run_attempt }}
     timeout-minutes: 25
     steps:
       - name: Machine info
@@ -78,7 +78,6 @@ jobs:
       - name: Diagnose
         working-directory: /bench/react
         run: |
-          # Same full suite, with the number of test processes swapped between sides.
-          sed -i "s/  args.push(...argv._);/  args.push('--runInBand');\n&/" scripts/jest/jest-cli.js
-          grep -n -- "--runInBand" scripts/jest/jest-cli.js
+          # Is the slowness Google's machine, or the plain Ubuntu setup?
+          time yarn -s test -r=stable --env=development --ci ReactDOMServerIntegrationAttributes 2>&1 | tail -6
           time yarn -s test -r=stable --env=development --ci 2>&1 | grep -E '^(FAIL|Tests:|Test Suites:|Time:)|●.*›|exceeded'
