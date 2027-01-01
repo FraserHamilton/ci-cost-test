@@ -51,3 +51,19 @@ runners:
             - type: ONE_TO_ONE_NAT
               name: "External NAT"
               networkTier: PREMIUM
+  # AWS comparison: 4 CPUs, 16 GB, the machine RunsOn uses for its 4-CPU price.
+  # Same Ubuntu 26.04 from Canonical; disk matches RunsOn's (30 GB, 400 MB/s).
+  - name: aws-m8a-spot
+    cloud: aws
+    instance_type: m8a.xlarge
+    machine_image: ami-0a0081a88111d4715
+    region: us-east-1
+    preemptible: true
+    labels:
+      - cirun-aws-m8a-spot
+    extra_config:
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          VolumeSize: 30
+          VolumeType: gp3
+          Throughput: 400

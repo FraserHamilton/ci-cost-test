@@ -11,13 +11,15 @@ import sys
 from datetime import datetime
 
 # Cirun's published us-central1 figures, 2026-12-28: VM + 120 GB disk + public IP.
-GCP_PER_MIN = {
+CLOUD_PER_MIN = {
     "B-gcp-standard": 0.002427,
     "C-gcp-spot": 0.001492,
     # Our own sum: Google spot price $0.045664/h + balanced disk $0.0164/h + IP $0.0025/h.
     "D-gcp-c3d-spot": 0.001076,
     # Same sum with the 8 GB machine at $0.037672/h.
     "E-gcp-c3d-highcpu-spot": 0.000943,
+    # AWS us-east-1, 2027-01-01: spot $0.105/h + 30 GB gp3 at 400 MB/s $0.0184/h + IP $0.005/h.
+    "F-aws-m8a-spot": 0.00214,
 }
 # GitHub's 2-core Linux rate for private repos. Public repos pay nothing.
 GITHUB_PER_MIN = 0.006
@@ -43,10 +45,10 @@ def seconds(start, end):
 
 def costs(variant, queue_s, run_s):
     """Return (cost in this public repo, cost if the repo were private)."""
-    if variant in GCP_PER_MIN:
+    if variant in CLOUD_PER_MIN:
         # The VM is billed while booting, so queue time is included. This slightly
         # overcounts Cirun's reaction time and misses the VM's shutdown time.
-        cost = max(60, queue_s + run_s) / 60 * GCP_PER_MIN[variant]
+        cost = max(60, queue_s + run_s) / 60 * CLOUD_PER_MIN[variant]
         return round(cost, 5), round(cost, 5)
     # GitHub rounds each job up to a whole minute.
     return 0, round(math.ceil(run_s / 60) * GITHUB_PER_MIN, 5)
