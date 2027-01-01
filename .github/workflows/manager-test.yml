@@ -5,7 +5,7 @@ on:
     inputs:
       mode:
         type: choice
-        options: [wait, freeze]
+        options: [wait, short, freeze]
         required: true
 
 permissions: {}
@@ -19,6 +19,9 @@ jobs:
       - name: Wait
         if: inputs.mode == 'wait'
         run: sleep 900
+      - name: Short
+        if: inputs.mode == 'short'
+        run: sleep 150
       - name: Freeze
         if: inputs.mode == 'freeze'
         run: |
