@@ -1,5 +1,6 @@
 name: bench-ghost
 # Manual only. Same job on private GitHub and on Google spot.
+# 16 GB here: the 8 GB machine fell to 150 MB free and tests timed out.
 on:
   workflow_dispatch:
 
@@ -12,9 +13,9 @@ env:
 
 jobs:
   bench:
-    name: E-gcp-c3d-highcpu-spot
-    runs-on: cirun-gcp-c3d-highcpu-spot--${{ github.run_id }}-${{ github.run_attempt }}
-    timeout-minutes: 75
+    name: D-gcp-c3d-spot
+    runs-on: cirun-gcp-c3d-spot--${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 100
     steps:
       - name: Machine info
         run: |
@@ -65,8 +66,8 @@ jobs:
           pnpm_config_enable_global_virtual_store: "false"
         run: pnpm install --frozen-lockfile --no-runtime
 
-      # Every package's unit tests, plus the builds they need. One attempt only,
-      # so a retry can't hide in the timings.
+      # Every package's unit tests, plus the builds they need. Up to 3 attempts, as
+      # in Ghost's own CI; a retry only reruns the packages that failed.
       - name: Test
         env:
           pnpm_config_enable_global_virtual_store: "false"
@@ -75,10 +76,17 @@ jobs:
           NX_SKIP_LOG_GROUPING: "true"
           logging__level: fatal
         run: |
-          # Ghost's 5 s limit per test trips on a 2-CPU machine (upstream retries).
+          # Ghost's 5 s limit per test trips on a 2-CPU machine.
           sed -i 's/testTimeout: 5000,/testTimeout: 30000,/' ghost/vitest.config.ts
           grep -q 'testTimeout: 30000,' ghost/vitest.config.ts
-          timeout 40m pnpm nx run-many -t test:unit
+          for attempt in 1 2 3; do
+            echo "Attempt $attempt started $(date -u +%T)"
+            if timeout 40m pnpm nx run-many -t test:unit; then
+              echo "Attempt $attempt passed $(date -u +%T)"
+              exit 0
+            fi
+          done
+          exit 1
 
       # The full production image: server and admin.
       - name: Docker build
