@@ -10,7 +10,7 @@ jobs:
   bench:
     name: debug-gcp
     runs-on: cirun-gcp-c3d-spot--${{ github.run_id }}-${{ github.run_attempt }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Machine info
         run: |
@@ -78,19 +78,7 @@ jobs:
       - name: Diagnose
         working-directory: /bench/react
         run: |
-          env | cut -d= -f1 | sort | tr '\n' ' '; echo
-          env | grep -E '^(NODE|JEST|CI|LANG|LC_|FORCE|DEBUG|TERM)' || true
-          ulimit -a | grep -E 'stack|open files|locked'
-          cat /sys/kernel/mm/transparent_hugepage/enabled
-          F=ReactDOMServerIntegrationAttributes
-          time yarn -s test -r=stable --env=development --ci $F 2>&1 | tail -6
-          time NODE_OPTIONS='--cpu-prof --cpu-prof-dir=/bench/prof' yarn -s test -r=stable --env=development --ci $F 2>&1 | tail -6
-          cat > /bench/top.js <<'JS'
-          const fs = require('fs');
-          const f = fs.readdirSync('/bench/prof').map(n => '/bench/prof/' + n).sort((a, b) => fs.statSync(b).size - fs.statSync(a).size)[0];
-          const p = JSON.parse(fs.readFileSync(f)), self = {}, by = {};
-          p.nodes.forEach(n => (by[n.id] = n));
-          p.samples.forEach((id, i) => { const c = by[id].callFrame; const k = c.functionName + ' ' + c.url.replace('file:///bench/react/', '') + ':' + c.lineNumber; self[k] = (self[k] || 0) + p.timeDeltas[i] / 1000; });
-          Object.entries(self).sort((a, b) => b[1] - a[1]).slice(0, 18).forEach(([k, v]) => console.log(Math.round(v) + ' ms', k));
-          JS
-          node /bench/top.js
+          # Same full suite, with the number of test processes swapped between sides.
+          sed -i "s/  args.push(...argv._);/  args.push('--runInBand');\n&/" scripts/jest/jest-cli.js
+          grep -n -- "--runInBand" scripts/jest/jest-cli.js
+          time yarn -s test -r=stable --env=development --ci 2>&1 | grep -E '^(FAIL|Tests:|Test Suites:|Time:)|●.*›|exceeded'
