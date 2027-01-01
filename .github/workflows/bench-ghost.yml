@@ -74,7 +74,11 @@ jobs:
           FORCE_COLOR: 0
           NX_SKIP_LOG_GROUPING: "true"
           logging__level: fatal
-        run: timeout 40m pnpm nx run-many -t test:unit
+        run: |
+          # Ghost's 5 s limit per test trips on a 2-CPU machine (upstream retries).
+          sed -i 's/testTimeout: 5000,/testTimeout: 30000,/' ghost/vitest.config.ts
+          grep -q 'testTimeout: 30000,' ghost/vitest.config.ts
+          timeout 40m pnpm nx run-many -t test:unit
 
       # The full production image: server and admin.
       - name: Docker build
