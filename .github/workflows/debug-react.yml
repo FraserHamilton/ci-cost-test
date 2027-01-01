@@ -1,0 +1,96 @@
+name: debug-react
+# Manual only. Same job on private GitHub and on Google spot.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: debug-gcp
+    runs-on: cirun-gcp-c3d-spot--${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 15
+    steps:
+      - name: Machine info
+        run: |
+          nproc
+          free -h
+          lscpu | grep 'Model name'
+          . /etc/os-release && echo "$PRETTY_NAME"
+          df -h /
+          # Record the lowest free memory seen, for the last step.
+          nohup bash -c 'low=999999999; while sleep 2; do
+            now=$(awk "/^MemAvailable:/ {print \$2}" /proc/meminfo)
+            [ "$now" -lt "$low" ] && low=$now && echo "$low" > "$RUNNER_TEMP/low-mem"
+          done' >/dev/null 2>&1 &
+
+      # GitHub's image already has these; a stock Ubuntu image does not.
+      - name: Install missing tools
+        run: |
+          SUDO=""; [ "$(id -u)" = 0 ] || SUDO=sudo
+          if ! { command -v make && command -v gcc && docker buildx version; }; then
+            $SUDO apt-get -o DPkg::Lock::Timeout=300 update
+            $SUDO apt-get -o DPkg::Lock::Timeout=300 install -y build-essential git docker.io docker-buildx
+            # Throwaway VM: let the runner user reach Docker without a re-login.
+            $SUDO chmod 666 /var/run/docker.sock
+          fi
+          docker version
+
+      # React v19.3.1 (MIT), pinned.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: facebook/react
+          ref: 61aa00df822d0eb76d0362eb8b6fdd3527693efe
+          persist-credentials: false
+
+      # One React test counts characters in an error that includes file paths, so
+      # the folder name can fail it. Use the same short folder on both sides.
+      - name: Move to a short path
+        run: |
+          sudo mkdir /bench && sudo chown "$(id -u):$(id -g)" /bench
+          cp -a . /bench/react
+          df -h /bench /tmp
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 20.19.0
+          package-manager-cache: false
+
+      # React's build runs the Closure Compiler, which needs Java.
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 11.0.22
+
+      # Same installs as upstream CI, without its package cache.
+      - name: Install dependencies
+        working-directory: /bench/react
+        run: |
+          npm install -g yarn@1.22.22
+          yarn install --frozen-lockfile
+          yarn --cwd compiler install --frozen-lockfile
+
+      # Temporary: why are some React tests far slower on the Google machine?
+      - name: Diagnose
+        working-directory: /bench/react
+        run: |
+          env | cut -d= -f1 | sort | tr '\n' ' '; echo
+          env | grep -E '^(NODE|JEST|CI|LANG|LC_|FORCE|DEBUG|TERM)' || true
+          ulimit -a | grep -E 'stack|open files|locked'
+          cat /sys/kernel/mm/transparent_hugepage/enabled
+          F=ReactDOMServerIntegrationAttributes
+          time yarn -s test -r=stable --env=development --ci $F 2>&1 | tail -6
+          time NODE_OPTIONS='--cpu-prof --cpu-prof-dir=/bench/prof' yarn -s test -r=stable --env=development --ci $F 2>&1 | tail -6
+          cat > /bench/top.js <<'JS'
+          const fs = require('fs');
+          const f = fs.readdirSync('/bench/prof').map(n => '/bench/prof/' + n).sort((a, b) => fs.statSync(b).size - fs.statSync(a).size)[0];
+          const p = JSON.parse(fs.readFileSync(f)), self = {}, by = {};
+          p.nodes.forEach(n => (by[n.id] = n));
+          p.samples.forEach((id, i) => { const c = by[id].callFrame; const k = c.functionName + ' ' + c.url.replace('file:///bench/react/', '') + ':' + c.lineNumber; self[k] = (self[k] || 0) + p.timeDeltas[i] / 1000; });
+          Object.entries(self).sort((a, b) => b[1] - a[1]).slice(0, 18).forEach(([k, v]) => console.log(Math.round(v) + ' ms', k));
+          JS
+          node /bench/top.js
