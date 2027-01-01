@@ -1,0 +1,27 @@
+name: manager-test
+# Manual only. A job that waits, or cuts its own machine off the network, to test our manager.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [wait, freeze]
+        required: true
+
+permissions: {}
+
+jobs:
+  test:
+    name: ${{ inputs.mode }}
+    runs-on: insidejob--${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 30
+    steps:
+      - name: Wait
+        if: inputs.mode == 'wait'
+        run: sleep 900
+      - name: Freeze
+        if: inputs.mode == 'freeze'
+        run: |
+          sleep 20
+          sudo ip link set "$(ip route show default | awk '{print $5; exit}')" down
+          sleep 1500
