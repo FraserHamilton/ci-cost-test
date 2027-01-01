@@ -1,0 +1,69 @@
+name: bench-postgres-insidejob
+# Manual only. Same job as bench-postgres, started by our own manager instead of Cirun.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: H-insidejob-c3d-spot
+    runs-on: insidejob--${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 75
+    steps:
+      - name: Machine info
+        run: |
+          nproc
+          free -h
+          lscpu | grep 'Model name'
+          . /etc/os-release && echo "$PRETTY_NAME"
+          df -h /
+          # Record the lowest free memory seen, for the last step.
+          nohup bash -c 'low=999999999; while sleep 2; do
+            now=$(awk "/^MemAvailable:/ {print \$2}" /proc/meminfo)
+            [ "$now" -lt "$low" ] && low=$now && echo "$low" > "$RUNNER_TEMP/low-mem"
+          done' >/dev/null 2>&1 &
+
+      # The same list everywhere; GitHub's image already has some of it.
+      - name: Install missing tools
+        run: |
+          sudo apt-get -o DPkg::Lock::Timeout=300 update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends \
+            build-essential git bison flex pkg-config libipc-run-perl libreadline-dev zlib1g-dev \
+            libssl-dev libicu-dev libxml2-dev libxslt1-dev liblz4-dev libzstd-dev libperl-dev python3-dev
+
+      # PostgreSQL REL_19_0 (PostgreSQL License), from the official GitHub mirror, pinned.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: postgres/postgres
+          ref: 5c839a2a08b9b87a349be97371fac6c5a2873b10
+          persist-credentials: false
+
+      - name: Build
+        run: |
+          ./configure --enable-cassert --enable-debug --enable-tap-tests --with-openssl --with-icu \
+            --with-libxml --with-libxslt --with-lz4 --with-zstd --with-perl --with-python > configure.log \
+            || { tail -40 configure.log; exit 1; }
+          time make -s -j"$(nproc)" world-bin
+
+      # The project's full test suite, one set per processor.
+      - name: Test
+        run: |
+          set -o pipefail
+          time make -j"$(nproc)" check-world > test.log 2>&1 || { tail -150 test.log; exit 1; }
+
+      # A crash must not look like a pass: count what really ran.
+      - name: Tests run
+        run: |
+          echo "SQL tests: $(grep -oE 'All [0-9]+ tests passed' test.log | awk '{n+=$2} END {print n+0}')"
+          echo "Script tests: $(grep -oE 'Tests=[0-9]+' test.log | cut -d= -f2 | awk '{n+=$1} END {print n+0}')"
+          echo "Script files: $(grep -oE '^Files=[0-9]+' test.log | cut -d= -f2 | awk '{n+=$1} END {print n+0}')"
+
+      - name: Memory used
+        if: always()
+        run: |
+          echo "Lowest free memory: $(( $(cat "$RUNNER_TEMP/low-mem") / 1024 )) MiB"
+          sudo dmesg | grep -iE 'out of memory|oom-kill' || echo "No out-of-memory kills"
+          df -h /
