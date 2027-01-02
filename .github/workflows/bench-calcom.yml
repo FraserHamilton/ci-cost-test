@@ -1,0 +1,95 @@
+name: bench-calcom
+# Manual only. Same job on private GitHub and on Google spot, started by our own manager.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: H-insidejob-c3d-spot
+    runs-on: insidejob--${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 55
+    steps:
+      - name: Machine info
+        run: |
+          nproc
+          free -h
+          lscpu | grep 'Model name'
+          . /etc/os-release && echo "$PRETTY_NAME"
+          df -h /
+          # Record the lowest free memory seen, for the last step.
+          nohup bash -c 'low=999999999; while sleep 2; do
+            now=$(awk "/^MemAvailable:/ {print \$2}" /proc/meminfo)
+            [ "$now" -lt "$low" ] && low=$now && echo "$low" > "$RUNNER_TEMP/low-mem"
+          done' >/dev/null 2>&1 &
+
+      # GitHub's image already has these; a stock Ubuntu image does not.
+      - name: Install missing tools
+        run: |
+          if ! { command -v make && command -v g++ && command -v python3; }; then
+            sudo apt-get -o DPkg::Lock::Timeout=300 update
+            sudo apt-get -o DPkg::Lock::Timeout=300 install -y build-essential git python3
+          fi
+
+      # Cal.com v6.2.0 (AGPL, with some parts under its Commercial License, which
+      # allows copying for testing). Built on a throwaway machine, never published.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: calcom/cal.diy
+          ref: 1c193cca8682b33b9866c792186033f7ef886682
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 20
+          package-manager-cache: false
+
+      # Same flags as upstream CI, without its caches.
+      - name: Install dependencies
+        env:
+          HUSKY: "0"
+          YARN_ENABLE_IMMUTABLE_INSTALLS: "false"
+          YARN_NM_MODE: hardlinks-local
+        run: |
+          # Build steps call plain `yarn`, which hands over to the repo's own version.
+          command -v yarn || npm install -g yarn@1.22.22
+          node .yarn/releases/yarn-4.12.0.cjs install > install.log || { tail -60 install.log; exit 1; }
+          tail -3 install.log
+
+      # Upstream's own production build command and memory setting. The secrets are
+      # dummies, and no database is needed.
+      - name: Build
+        env:
+          DATABASE_URL: postgresql://bench:bench@localhost:5432/bench
+          DATABASE_DIRECT_URL: postgresql://bench:bench@localhost:5432/bench
+          NEXTAUTH_SECRET: benchmark-only-not-a-real-secret
+          CALENDSO_ENCRYPTION_KEY: benchmarkonlynotarealsecretkey32
+          NEXTAUTH_URL: http://localhost:3000/api/auth
+          NEXT_PUBLIC_WEBAPP_URL: http://localhost:3000
+          NEXT_PUBLIC_API_V2_URL: http://localhost:5555/api/v2
+          NEXT_PUBLIC_WEBSITE_URL: http://localhost:3000
+          NEXT_TELEMETRY_DISABLED: "1"
+          TURBO_TELEMETRY_DISABLED: "1"
+          CALCOM_TELEMETRY_DISABLED: "1"
+        run: |
+          node .yarn/releases/yarn-4.12.0.cjs prisma generate
+          export NODE_OPTIONS=--max_old_space_size=8192
+          time node .yarn/releases/yarn-4.12.0.cjs build
+
+      # A crash must not look like a pass.
+      - name: Check the build is real
+        run: |
+          test -s apps/web/.next/BUILD_ID
+          echo "Pages and routes built: $(find apps/web/.next/server -name '*.js' -path '*app*' | wc -l)"
+          echo "Build size: $(du -sm --exclude=cache apps/web/.next | cut -f1) MB"
+
+      - name: Memory used
+        if: always()
+        run: |
+          echo "Lowest free memory: $(( $(cat "$RUNNER_TEMP/low-mem") / 1024 )) MiB"
+          sudo dmesg | grep -iE 'out of memory|oom-kill' || echo "No out-of-memory kills"
+          df -h /
