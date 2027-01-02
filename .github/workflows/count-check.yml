@@ -10,7 +10,7 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       # Ghost v6.85.2 (MIT), pinned. Its two themes are submodules.
       - name: Checkout
@@ -36,25 +36,36 @@ jobs:
           pnpm_config_enable_global_virtual_store: "false"
         run: pnpm install --frozen-lockfile --no-runtime
 
-      - name: Test a few
+      # Every package's unit tests, plus the builds they need. Up to 3 attempts, as
+      # in Ghost's own CI; a retry only reruns the packages that failed.
+      - name: Test
         env:
           pnpm_config_enable_global_virtual_store: "false"
           TZ: America/New_York
           FORCE_COLOR: 0
           NX_SKIP_LOG_GROUPING: "true"
-        run: pnpm nx run-many -t test:unit -p @tryghost/nql-string,@tryghost/kg-utils,@tryghost/i18n,@tryghost/limit-service,@tryghost/app-contracts
-      - name: Look
+          logging__level: fatal
         run: |
-          ls -la .nx .nx/cache || true
-          find / -type d -name terminalOutputs -not -path '/proc/*' 2>/dev/null || true
-          for d in $(find / -type d -name terminalOutputs -not -path '/proc/*' 2>/dev/null); do ls "$d" | head; for f in "$d"/*; do echo "-- $f"; tail -12 "$f" | cat -A | cut -c1-160; done; done
+          # Ghost's 5 s limit per test trips on a 2-CPU machine.
+          sed -i 's/testTimeout: 5000,/testTimeout: 30000,/' ghost/vitest.config.ts
+          grep -q 'testTimeout: 30000,' ghost/vitest.config.ts
+          for attempt in 1 2 3; do
+            echo "Attempt $attempt started $(date -u +%T)"
+            if timeout 40m pnpm nx run-many -t test:unit; then
+              echo "Attempt $attempt passed $(date -u +%T)"
+              exit 0
+            fi
+          done
+          exit 1
+
+      # Nx hides the output of packages that pass, but keeps a copy. Count what really ran.
       - name: Tests run
         if: always()
         run: |
           cat > "$RUNNER_TEMP/count.py" <<'PY'
           import pathlib, re
           passed = failed = skipped = logs = 0
-          for f in sorted(pathlib.Path(".nx").rglob("terminalOutputs/*")):
+          for f in sorted((pathlib.Path.home() / ".nx").rglob("terminalOutputs/*")):
               text = re.sub(r"\x1b\[[0-9;]*m", "", f.read_text(errors="replace"))
               found = False
               for line in text.splitlines():
