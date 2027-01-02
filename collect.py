@@ -22,6 +22,8 @@ CLOUD_PER_MIN = {
     "G-gcp-c4d-spot": 0.001705,
     # Same machine and disk as D, started by our own manager.
     "H-insidejob-c3d-spot": 0.001076,
+    # Same machine and disk as G, started by our own manager.
+    "J-insidejob-c4d-spot": 0.001705,
     # AWS us-east-1, 2027-01-01: spot $0.105/h + 30 GB gp3 at 400 MB/s $0.0184/h + IP $0.005/h.
     "F-aws-m8a-spot": 0.00214,
 }
