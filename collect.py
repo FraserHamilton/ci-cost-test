@@ -27,6 +27,8 @@ CLOUD_PER_MIN = {
 }
 # GitHub's 2-core Linux rate for private repos. Public repos pay nothing.
 GITHUB_PER_MIN = 0.006
+# GitHub's paid 4-core Linux rate, 2027-01-02. We time the free public 4-core machine instead.
+GITHUB_4CPU_PER_MIN = 0.012
 
 FIELDS = ["run_id", "attempt", "job_id", "variant", "result", "created_at",
           "queue_s", "run_s", "install_s", "test_s", "docker_build_s",
@@ -55,7 +57,8 @@ def costs(variant, queue_s, run_s):
         cost = max(60, queue_s + run_s) / 60 * CLOUD_PER_MIN[variant]
         return round(cost, 5), round(cost, 5)
     # GitHub rounds each job up to a whole minute.
-    return 0, round(math.ceil(run_s / 60) * GITHUB_PER_MIN, 5)
+    rate = GITHUB_4CPU_PER_MIN if variant == "I-github-4cpu" else GITHUB_PER_MIN
+    return 0, round(math.ceil(run_s / 60) * rate, 5)
 
 
 def row(run, job):
