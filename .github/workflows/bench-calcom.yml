@@ -61,11 +61,11 @@ jobs:
           tail -3 install.log
 
       # Upstream's own production build command and memory setting. The secrets are
-      # dummies, and no database is needed.
+      # dummies. Like upstream, DATABASE_DIRECT_URL is left unset, which skips the
+      # database migrations.
       - name: Build
         env:
           DATABASE_URL: postgresql://bench:bench@localhost:5432/bench
-          DATABASE_DIRECT_URL: postgresql://bench:bench@localhost:5432/bench
           NEXTAUTH_SECRET: benchmark-only-not-a-real-secret
           CALENDSO_ENCRYPTION_KEY: benchmarkonlynotarealsecretkey32
           NEXTAUTH_URL: http://localhost:3000/api/auth
